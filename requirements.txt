@@ -2,3 +2,5 @@ chromadb
 ollama
 pypdf
 rich
+fastapi
+uvicorn

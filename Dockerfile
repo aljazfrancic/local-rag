@@ -1,0 +1,26 @@
+# Everything in one image: the base bundles Ollama + Open WebUI, this layer
+# adds the RAG pipeline and an OpenAI-compatible API (server.py) in front of it.
+FROM ghcr.io/open-webui/open-webui:ollama
+
+WORKDIR /app/rag
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY rag/ rag/
+COPY docs/ docs/
+COPY ingest.py server.py entrypoint.sh ./
+
+# Open WebUI sees exactly one model: the RAG API. Raw Ollama models are hidden,
+# auth is off (local single-user demo), and the background "tasks" (title/tag
+# generation) are disabled so they don't trigger pointless RAG queries.
+ENV OPENAI_API_BASE_URL=http://127.0.0.1:8000/v1 \
+    OPENAI_API_KEY=local-rag \
+    ENABLE_OLLAMA_API=false \
+    USE_OLLAMA_DOCKER=false \
+    WEBUI_AUTH=false \
+    ENABLE_TITLE_GENERATION=false \
+    ENABLE_TAGS_GENERATION=false \
+    ENABLE_FOLLOW_UP_GENERATION=false
+
+EXPOSE 8080
+ENTRYPOINT ["bash", "/app/rag/entrypoint.sh"]

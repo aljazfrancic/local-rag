@@ -14,22 +14,54 @@ show *how RAG actually works* rather than how to configure a framework.
 ## Architecture
 
 ```mermaid
-flowchart LR
-    subgraph Ingest["ingest.py"]
+flowchart TD
+    subgraph Ingest["ingest.py — once"]
         A[docs/ *.md *.txt *.pdf] --> B[chunker.py<br/>recursive split 1000/150]
         B --> C[embedder.py<br/>bge-m3 via Ollama, CPU]
-        C --> D[(ChromaDB<br/>cosine space)]
     end
-    subgraph Query["chat.py"]
+    C --> D[(ChromaDB<br/>cosine space)]
+    subgraph Query["chat.py / server.py — every question"]
         Q[question] --> E[embed query<br/>bge-m3, CPU]
-        E --> D
-        D -->|top-k chunks| P[prompt with numbered<br/>context blocks]
-        P --> L[gemma3:4b via Ollama, GPU]
+        P[prompt with numbered<br/>context blocks] --> L[gemma3:4b via Ollama, GPU]
         L --> S[streamed answer + Viri: sources]
     end
+    W[Open WebUI<br/>browser chat] -->|OpenAI API| Q
+    E --> D
+    D -->|top-k chunks| P
 ```
 
-## Quickstart
+Two front-ends share the same pipeline: [chat.py](chat.py) is the terminal REPL,
+[server.py](server.py) wraps the identical embed → retrieve → prompt → stream flow in an
+OpenAI-compatible API so Open WebUI (or any OpenAI client) can talk to it.
+
+## Quickstart — one container with Open WebUI
+
+Everything — Ollama, the RAG pipeline, and [Open WebUI](https://github.com/open-webui/open-webui)
+as a browser chat — runs from a single image:
+
+```bash
+docker build -t local-rag .
+docker run -d --name local-rag -p 3000:8080 \
+  -v ollama:/root/.ollama \
+  -v open-webui:/app/backend/data \
+  local-rag
+# Docker containers can't see the host GPU unless you grant it: on NVIDIA
+# hardware add --gpus=all (needs the NVIDIA Container Toolkit installed on the
+# host). Without the flag the container is CPU-only — works, just slower.
+```
+
+Open <http://localhost:3000>. The container starts Ollama, pulls the models on first run
+(~4 GB, one-time — the `ollama` volume keeps them across restarts), re-indexes `docs/`,
+and serves Open WebUI with a single model, **local-rag**: every message goes through the
+full retrieve → prompt → generate pipeline and answers end with their `Viri:` line. To
+chat over your own documents, mount them over the samples:
+`-v ./my-docs:/app/rag/docs:ro`.
+
+Two knobs pass through as environment variables: `-e CHAT_MODEL=llama3.2:3b` and
+`-e TOP_K=6`. Authentication is off by default (local single-user demo); remove
+`WEBUI_AUTH=false` from the [Dockerfile](Dockerfile) before exposing it beyond localhost.
+
+## Quickstart — bare metal
 
 ```bash
 # 1. Ollama + models
@@ -46,6 +78,9 @@ pip install -r requirements.txt
 python ingest.py docs/
 python chat.py                 # options: --model, --top-k, --show-chunks, --source
 ```
+
+The OpenAI-compatible API also runs bare-metal (`uvicorn server:app --port 8000`) if you
+want to point an existing Open WebUI or any OpenAI client at the pipeline.
 
 Try: `Koliko dni letnega dopusta imam?` — or ask in English; retrieval works across
 languages.
@@ -81,6 +116,11 @@ languages.
   in 3 GB VRAM), but it misanswered Slovenian questions even with perfect retrieval;
   the default was flipped after evaluation. llama remains a `--model` option for
   English corpora.
+- **Open WebUI talks to the pipeline, not to Ollama** — pointing the UI straight at
+  Ollama would bypass retrieval entirely; `server.py` presents the whole pipeline as a
+  single OpenAI-compatible model, so the browser chat and the terminal REPL are
+  guaranteed to give the same answers. Open WebUI's background tasks (title/tag
+  generation) are disabled in the image so they don't fire pointless RAG queries.
 - **Refusal-aware source label** — retrieval always returns the top-k nearest chunks,
   proximity is not relevance; when the model refuses, sources print as "inspected, no
   answer found" instead of implying they backed an answer. Grounding lives in the
