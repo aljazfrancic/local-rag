@@ -22,7 +22,11 @@ if [ "${REFRESH_SOURCES:-0}" = "1" ]; then
     python fetch_gz1.py --out docs/ || echo "warning: PISRS refresh failed, using committed copy"
 fi
 
-python ingest.py docs/   # drop-and-rebuild on every start, same as the CLI flow
+# Indexing runs in the background: on CPU it takes minutes for an act the size
+# of GZ-1, and blocking on it would leave port 3000 dead — which looks like a
+# crashed container rather than a busy one. The API answers "still indexing"
+# until the collection is populated.
+python ingest.py docs/ &   # drop-and-rebuild on every start, same as the CLI flow
 
 # RAG API on localhost only — Open WebUI reaches it inside the container.
 uvicorn server:app --host 127.0.0.1 --port 8000 &

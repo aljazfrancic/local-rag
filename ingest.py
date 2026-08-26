@@ -23,7 +23,7 @@ from rich.console import Console
 from rag.chunker import chunk_text
 from rag.embedder import embed_texts
 from rag.lawparser import Act, Article, load_act
-from rag.store import add_chunks, rebuild_collection
+from rag.store import add_chunks, mark_ready, rebuild_collection
 
 console = Console()
 
@@ -107,6 +107,7 @@ def main() -> None:
                       "Run [bold]python fetch_gz1.py[/] first.")
         return
 
+    mark_ready()  # readers may open the database from here on
     console.print(f"\n[green]done:[/] {acts} predpis(ov), {total} chunks, "
                   f"{time.time() - start:.1f}s")
 

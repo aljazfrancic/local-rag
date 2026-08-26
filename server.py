@@ -23,12 +23,18 @@ from fastapi.responses import StreamingResponse
 from rag.citations import check, sources_line
 from rag.embedder import embed_query
 from rag.prompts import REFUSAL, SYSTEM_PROMPT, build_user_prompt
-from rag.store import get_collection, query
+from rag.store import get_collection, is_ready, query
 
 CHAT_MODEL = os.environ.get("CHAT_MODEL", "gemma3:4b")
 TOP_K = int(os.environ.get("TOP_K", "5"))
 ACT = os.environ.get("ACT") or None  # restrict to one act, if several are indexed
 MODEL_ID = "local-rag"
+
+# Ingest runs in the background at container start, so the first questions can
+# arrive while the collection is still being rebuilt. Say so, rather than
+# failing with a stack trace or answering out of an empty index.
+INDEXING = ("Predpis se še indeksira — poskusi čez minuto.\n\n"
+            "*The act is still being indexed — try again in a minute.*")
 
 app = FastAPI(title=MODEL_ID)
 
@@ -36,9 +42,23 @@ _collection = None
 
 
 def _get_collection():
+    """The collection, or None while indexing is still in flight.
+
+    Embedded Chroma is single-process, so opening the database *during* a
+    rebuild leaves this process holding segments that ingest.py has already
+    deleted. We wait for the readiness marker instead of retrying blindly, and
+    only cache the handle once the index is complete — which is how the API
+    starts answering on its own, with no restart, when indexing finishes.
+    """
     global _collection
-    if _collection is None:
+    if _collection is not None:
+        return _collection
+    if not is_ready():
+        return None
+    try:
         _collection = get_collection()
+    except Exception:
+        return None
     return _collection
 
 
@@ -91,10 +111,13 @@ async def chat_completions(request: Request):
     body = await request.json()
     question = _last_user_message(body.get("messages", []))
 
-    hits = query(_get_collection(), embed_query(question), top_k=TOP_K, act=ACT)
+    collection = _get_collection()
+    if collection is None:
+        return _reply(body, INDEXING)
+
+    hits = query(collection, embed_query(question), top_k=TOP_K, act=ACT)
     if not hits:
-        empty = "Indeks je prazen — najprej poženi `python ingest.py docs/`."
-        return _reply(body, empty)
+        return _reply(body, INDEXING)
 
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},

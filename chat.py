@@ -13,7 +13,7 @@ from rich.panel import Panel
 from rag.citations import check, sources_line
 from rag.embedder import embed_query
 from rag.prompts import REFUSAL, SYSTEM_PROMPT, build_user_prompt
-from rag.store import articles_in, get_collection, query
+from rag.store import articles_in, get_collection, is_ready, query
 
 console = Console()
 
@@ -61,8 +61,21 @@ def main() -> None:
     parser.add_argument("--clen", help="restrict retrieval to a single article (e.g. 65)")
     args = parser.parse_args()
 
-    collection = get_collection()
-    console.print(f"[bold]Local RAG[/] — {articles_in(collection)} členov v indeksu. "
+    # is_ready() guards against opening the database mid-rebuild, which
+    # embedded Chroma cannot survive (see rag/store.py).
+    indexed = 0
+    if is_ready():
+        try:
+            collection = get_collection()
+            indexed = articles_in(collection)
+        except Exception:
+            indexed = 0
+    if not indexed:
+        console.print("[red]Indeks je prazen.[/] Zaženi najprej "
+                      "[bold]python fetch_gz1.py[/] in [bold]python ingest.py docs/[/].")
+        return
+
+    console.print(f"[bold]Local RAG[/] — {indexed} členov v indeksu. "
                   "Vprašaj karkoli o predpisu (Ctrl+D za izhod)\n")
     while True:
         try:

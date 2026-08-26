@@ -79,10 +79,18 @@ docker run -d --name gz1-rag -p 3000:8080 \
 # host). Without the flag the container is CPU-only — works, just slower.
 ```
 
-Open <http://localhost:3000>. The container starts Ollama, pulls the models on first
-run (~4 GB, one-time — the `ollama` volume keeps them across restarts), re-indexes
-`docs/`, and serves Open WebUI with a single model, **local-rag**: every message goes
-through the full retrieve → prompt → generate → verify pipeline.
+Open <http://localhost:3000>; it answers within about half a minute of `docker run`.
+The container starts Ollama, pulls the models on first run (~4 GB, one-time — the
+`ollama` volume keeps them across restarts), and serves Open WebUI with a single
+model, **local-rag**: every message goes through the full retrieve → prompt →
+generate → verify pipeline.
+
+Indexing `docs/` runs in the background and takes about five minutes on CPU (well
+under one with `--gpus=all`). Ask something before it finishes and the model replies
+*"Predpis se še indeksira"* — it starts answering for real the moment the index is
+complete, with no restart. Blocking the UI on the ingest instead would leave port
+3000 refusing connections for five minutes, which looks exactly like a crashed
+container.
 
 The act is committed to `docs/`, so the build and the boot need no network. Pass
 `-e REFRESH_SOURCES=1` to pull the current consolidated text from PISRS at startup —
@@ -217,6 +225,12 @@ Also worth a try: `python chat.py --clen 59` pins retrieval to one article,
   of VRAM to itself; otherwise Ollama swaps models on every turn.
 - **Drop-and-rebuild ingest** — re-indexing from scratch is the simplest thing that is
   always correct for one act; no stale-chunk bookkeeping.
+- **A readiness marker between ingest and API** — embedded Chroma is single-process,
+  and the container now indexes in the background while the API is already serving.
+  A reader that opens the database mid-rebuild holds segments the writer has already
+  deleted and fails with `hnsw segment reader: Nothing found on disk`. `ingest.py`
+  clears the marker when it starts and writes it when it finishes; `server.py` waits
+  for it rather than retrying blindly.
 - **Explicit language hint** — small models won't infer the answer language when all
   context is Slovenian; a ten-line stopword vote appends "answer in English", while
   explicitly keeping citations in the form `(65. člen)` so the guard still recognises
@@ -265,7 +279,7 @@ What changes when this pattern grows up, one line each:
 ## Tests
 
 ```bash
-pip install pytest && pytest        # 27 tests, no models needed
+pip install pytest && pytest        # 31 tests, no models needed
 ```
 
 [tests/test_lawparser.py](tests/test_lawparser.py) runs against PISRS-shaped markup
@@ -273,7 +287,8 @@ with the unclosed tags reproduced faithfully — handling those *is* the parser'
 [tests/test_citations.py](tests/test_citations.py) covers the guard: inflected
 references (`57.a člena`), fabricated citations, uncited answers, refusals.
 [tests/test_chunker.py](tests/test_chunker.py) covers the splitter used on over-long
-articles.
+articles, and [tests/test_store_readiness.py](tests/test_store_readiness.py) pins the
+marker protocol that keeps readers out of a rebuild.
 
 ## License
 

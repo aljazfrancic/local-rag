@@ -7,19 +7,43 @@ Every chunk carries the citation of the article it came from, so retrieval
 returns not just text but the reference an answer has to cite.
 """
 
+from pathlib import Path
+
 import chromadb
 
 DB_PATH = "chroma_db"
 COLLECTION = "predpisi"
+
+# Embedded Chroma is single-process: a reader that opens the database while
+# ingest.py is dropping and recreating the collection ends up holding a handle
+# to segments that no longer exist on disk. This marker is the handshake — it
+# is cleared the moment a rebuild starts and written only once the index is
+# complete, so a reader (server.py) can tell "not ready yet" from "broken".
+READY_MARKER = ".ready"
 
 
 def _client() -> chromadb.ClientAPI:
     return chromadb.PersistentClient(path=DB_PATH)
 
 
+def _marker() -> Path:
+    return Path(DB_PATH) / READY_MARKER
+
+
+def is_ready() -> bool:
+    """True when a completed index is safe to open."""
+    return _marker().exists()
+
+
+def mark_ready() -> None:
+    """Called by ingest.py once every chunk is written."""
+    _marker().touch()
+
+
 def rebuild_collection() -> chromadb.Collection:
     """Drop and recreate the collection (full re-ingest, simplest correct thing)."""
-    client = _client()
+    client = _client()  # creates DB_PATH if this is the first run
+    _marker().unlink(missing_ok=True)  # readers: stay out until we are done
     try:
         client.delete_collection(COLLECTION)
     except Exception:
