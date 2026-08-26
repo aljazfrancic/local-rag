@@ -7,8 +7,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY rag/ rag/
+# The act is committed, so the image builds and boots without reaching PISRS;
+# fetch_gz1.py rides along to refresh it (REFRESH_SOURCES=1 at run time).
 COPY docs/ docs/
-COPY ingest.py server.py entrypoint.sh ./
+COPY ingest.py server.py fetch_gz1.py entrypoint.sh ./
 
 # Open WebUI sees exactly one model: the RAG API. Raw Ollama models are hidden,
 # auth is off (local single-user demo), the background "tasks" (title/tag

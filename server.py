@@ -5,6 +5,9 @@ GET /v1/models and POST /v1/chat/completions (streaming and not).
 Retrieval runs on the last user message only — the pipeline is
 single-turn by design, same as chat.py.
 
+The citation check runs here too: the browser chat and the terminal REPL show
+the same verified sources line, because they run the same code.
+
 Usage: uvicorn server:app --port 8000
 """
 
@@ -17,12 +20,14 @@ import ollama
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 
+from rag.citations import check, sources_line
 from rag.embedder import embed_query
 from rag.prompts import REFUSAL, SYSTEM_PROMPT, build_user_prompt
 from rag.store import get_collection, query
 
 CHAT_MODEL = os.environ.get("CHAT_MODEL", "gemma3:4b")
-TOP_K = int(os.environ.get("TOP_K", "4"))
+TOP_K = int(os.environ.get("TOP_K", "5"))
+ACT = os.environ.get("ACT") or None  # restrict to one act, if several are indexed
 MODEL_ID = "local-rag"
 
 app = FastAPI(title=MODEL_ID)
@@ -58,11 +63,11 @@ def _last_user_message(messages: list[dict]) -> str:
     return ""
 
 
-def _sources_line(hits: list[dict], answer_text: str) -> str:
-    # Same refusal-aware labeling as chat.py: proximity is not relevance.
-    sources = sorted({h["source"] for h in hits})
-    label = "Pregledani viri (odgovora ni v njih):" if REFUSAL in answer_text else "Viri:"
-    return f"\n\n*{label} {', '.join(sources)}*"
+def _sources_block(hits: list[dict], answer_text: str) -> str:
+    """Verified citations, rendered as an italic footer for the chat bubble."""
+    verdict = check(answer_text, [h["clen"] for h in hits], REFUSAL)
+    line = sources_line(hits[0]["act_title"], hits, verdict)
+    return "\n\n" + "\n".join(f"*{part}*" for part in line.split("\n"))
 
 
 def _sse(content: str | None = None, finish: str | None = None) -> str:
@@ -86,12 +91,16 @@ async def chat_completions(request: Request):
     body = await request.json()
     question = _last_user_message(body.get("messages", []))
 
-    hits = query(_get_collection(), embed_query(question), top_k=TOP_K)
+    hits = query(_get_collection(), embed_query(question), top_k=TOP_K, act=ACT)
+    if not hits:
+        empty = "Indeks je prazen — najprej poženi `python ingest.py docs/`."
+        return _reply(body, empty)
+
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": build_user_prompt(question, hits)},
     ]
-    options = {"num_ctx": 4096, "temperature": 0}
+    options = {"num_ctx": 8192, "temperature": 0}
 
     if body.get("stream", False):
         def generate():
@@ -101,7 +110,7 @@ async def chat_completions(request: Request):
                 token = part["message"]["content"]
                 answer_text += token
                 yield _sse(token)
-            yield _sse(_sources_line(hits, answer_text))
+            yield _sse(_sources_block(hits, answer_text))
             yield _sse(finish="stop")
             yield "data: [DONE]\n\n"
 
@@ -109,6 +118,18 @@ async def chat_completions(request: Request):
 
     r = ollama.chat(model=CHAT_MODEL, messages=messages, stream=False, options=options)
     answer_text = r["message"]["content"]
+    return _reply(body, answer_text + _sources_block(hits, answer_text))
+
+
+def _reply(body: dict, content: str):
+    """A non-streaming completion, or a single-chunk stream if one was asked for."""
+    if body.get("stream", False):
+        def generate():
+            yield _sse(content)
+            yield _sse(finish="stop")
+            yield "data: [DONE]\n\n"
+        return StreamingResponse(generate(), media_type="text/event-stream")
+
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
@@ -116,8 +137,7 @@ async def chat_completions(request: Request):
         "model": MODEL_ID,
         "choices": [{
             "index": 0,
-            "message": {"role": "assistant",
-                        "content": answer_text + _sources_line(hits, answer_text)},
+            "message": {"role": "assistant", "content": content},
             "finish_reason": "stop",
         }],
     }

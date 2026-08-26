@@ -1,4 +1,9 @@
-"""Recursive character splitter. No dependencies — this is the whole trick."""
+"""Recursive character splitter — the fallback for articles too long to embed whole.
+
+Articles are the chunks here (see ingest.py); this runs only on the minority
+that exceed the embedding window, GZ-1's 14 000-character definitions article
+being the extreme case. No dependencies — this is the whole trick.
+"""
 
 SEPARATORS = ["\n\n", "\n", ". ", " "]
 

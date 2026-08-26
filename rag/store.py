@@ -2,12 +2,15 @@
 
 Chroma never sees raw text without a vector — we always pass embeddings
 explicitly so its English-centric default embedder is never used.
+
+Every chunk carries the citation of the article it came from, so retrieval
+returns not just text but the reference an answer has to cite.
 """
 
 import chromadb
 
 DB_PATH = "chroma_db"
-COLLECTION = "docs"
+COLLECTION = "predpisi"
 
 
 def _client() -> chromadb.ClientAPI:
@@ -44,20 +47,28 @@ def query(
     collection: chromadb.Collection,
     embedding: list[float],
     top_k: int = 4,
-    source: str | None = None,
+    act: str | None = None,
+    clen: str | None = None,
 ) -> list[dict]:
-    """Return top_k hits as dicts: text, source, chunk, distance.
+    """Return the top_k nearest chunks, each with its article citation.
 
-    `source` optionally restricts the search to a single file (metadata filter).
+    `act` restricts the search to one act and `clen` to a single article —
+    the miniature version of the access-control filtering a multi-tenant
+    deployment would do on the same metadata.
     """
-    res = collection.query(
-        query_embeddings=[embedding],
-        n_results=top_k,
-        where={"source": source} if source else None,
-    )
+    filters = [{k: v} for k, v in (("act", act), ("clen", clen)) if v]
+    where = filters[0] if len(filters) == 1 else {"$and": filters} if filters else None
+
+    res = collection.query(query_embeddings=[embedding], n_results=top_k, where=where)
     return [
-        {"text": doc, "source": meta["source"], "chunk": meta["chunk"], "distance": dist}
+        {**meta, "text": doc, "distance": dist}
         for doc, meta, dist in zip(
             res["documents"][0], res["metadatas"][0], res["distances"][0]
         )
     ]
+
+
+def articles_in(collection: chromadb.Collection) -> int:
+    """How many distinct articles are indexed — printed at chat startup."""
+    metas = collection.get(include=["metadatas"])["metadatas"]
+    return len({(m["act"], m["clen"]) for m in metas})

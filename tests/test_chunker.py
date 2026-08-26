@@ -1,10 +1,13 @@
-"""Chunker unit tests: pip install pytest && pytest"""
+"""Chunker unit tests — the splitter used on over-long articles.
+
+pip install pytest && pytest
+"""
 
 from rag.chunker import chunk_text
 
 
 def test_short_doc_single_chunk():
-    assert chunk_text("kratek dokument") == ["kratek dokument"]
+    assert chunk_text("kratek člen") == ["kratek člen"]
 
 
 def test_no_separators_present():
@@ -15,14 +18,14 @@ def test_no_separators_present():
 
 
 def test_chunk_size_respected():
-    text = ("Stavek o dopustu. " * 20 + "\n\n") * 10
+    text = ("Stavek o gradbenem dovoljenju. " * 20 + "\n\n") * 10
     chunks = chunk_text(text)
     assert len(chunks) > 1
     assert all(len(c) <= 1000 + 150 for c in chunks)
 
 
 def test_overlap_carries_tail():
-    text = ("Stavek o dopustu. " * 20 + "\n\n") * 10
+    text = ("Stavek o gradbenem dovoljenju. " * 20 + "\n\n") * 10
     chunks = chunk_text(text, chunk_size=1000, overlap=150)
     for prev, nxt in zip(chunks, chunks[1:]):
         # the next chunk starts with (stripped) tail of the previous one
@@ -31,7 +34,7 @@ def test_overlap_carries_tail():
 
 
 def test_no_content_lost():
-    text = "\n\n".join(f"Odstavek {i}: " + "beseda " * 50 for i in range(20))
+    text = "\n\n".join(f"({i}) Odstavek: " + "beseda " * 50 for i in range(20))
     joined = " ".join(chunk_text(text))
     for i in range(20):
-        assert f"Odstavek {i}:" in joined
+        assert f"({i}) Odstavek:" in joined
