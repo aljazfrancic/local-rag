@@ -66,7 +66,7 @@ says so, instead of printing a tidy source line over a fabricated reference.
 ## Quickstart — one container with Open WebUI
 
 Everything — Ollama, the RAG pipeline, and [Open WebUI](https://github.com/open-webui/open-webui)
-as a browser chat — runs from a single image:
+**v0.11.1** as a browser chat — runs from a single image:
 
 ```bash
 docker build -t gz1-rag .
@@ -242,6 +242,9 @@ Also worth a try: `python chat.py --clen 59` pins retrieval to one article,
   Ollama would bypass retrieval entirely; `server.py` presents the whole pipeline as a
   single OpenAI-compatible model, so the browser chat and the terminal REPL are
   guaranteed to give the same answers, citation guard included.
+- **Open WebUI pinned to an exact version** — the `:ollama` tag floats, so two builds
+  a month apart can ship different UIs. [Dockerfile](Dockerfile) pins
+  `v0.11.1-ollama` and gets bumped deliberately.
 
 ## The source
 

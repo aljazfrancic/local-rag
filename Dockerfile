@@ -1,6 +1,9 @@
 # Everything in one image: the base bundles Ollama + Open WebUI, this layer
 # adds the RAG pipeline and an OpenAI-compatible API (server.py) in front of it.
-FROM ghcr.io/open-webui/open-webui:ollama
+#
+# Pinned rather than tracking the floating `:ollama` tag: a demo that changes
+# its own UI between builds is a demo that breaks on stage. Bump deliberately.
+FROM ghcr.io/open-webui/open-webui:v0.11.1-ollama
 
 WORKDIR /app/rag
 COPY requirements.txt .
